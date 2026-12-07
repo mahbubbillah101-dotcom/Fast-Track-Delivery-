@@ -13,7 +13,7 @@
     <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
       <div>
         <h1 class="text-lg font-bold">Fast Track Delivery</h1>
-        <p class="text-xs text-slate-400">Smart Link & Route Management</p>
+        <p class="text-xs text-slate-400">Smart Pin & Route Management</p>
       </div>
       <span id="counter" class="bg-emerald-500 text-slate-950 text-xs font-bold px-2.5 py-1 rounded-full">0/20 Stops</span>
     </div>
@@ -37,7 +37,7 @@
       <div class="space-y-3">
         <input id="companyInput" type="text" placeholder="Company Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <input id="customerInput" type="text" placeholder="Customer Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
-        <input id="linkInput" type="text" placeholder="Paste Google Maps Link or Address here" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <input id="linkInput" type="text" placeholder="Paste Google Maps Link (Pin or Share) here" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <button onclick="addStop()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl transition">Add Stop</button>
       </div>
     </section>
@@ -67,49 +67,63 @@
       updateMap();
     }
 
-    // Extract coordinates from text using Regex for Google Maps formats
-    function extractCoords(text) {
-      // Format 1: @lat,lng
-      const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-      if (atMatch) return { lat: parseFloat(atMatch[1]), lng: parseFloat(atMatch[2]) };
-
-      // Format 2: !3dLat!4dLng
-      const dMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
-      if (dMatch) return { lat: parseFloat(dMatch[1]), lng: parseFloat(dMatch[2]) };
-      
-      return null;
-    }
-
     async function resolveLocation(query) {
-      // Try extracting from URL first
-      const directCoords = extractCoords(query);
-      if (directCoords) {
-        return { ...directCoords, name: `Location (${directCoords.lat.toFixed(4)}, ${directCoords.lng.toFixed(4)})` };
+      if (!query.trim()) return null;
+
+      // Extract coordinates from Google Maps URLs (including shortened and pinned links)
+      // Searching for standard patterns like @lat,lng or !3d!4d or direct coordinate strings
+      const coordRegex = /@([-+]?[0-9]*\.?[0-9]+),([-+]?[0-9]*\.?[0-9]+)/;
+      const dCoordRegex = /!3d([-+]?[0-9]*\.?[0-9]+)!4d([-+]?[0-9]*\.?[0-9]+)/;
+      const cleanCoordRegex = /^([-+]?[0-9]*\.?[0-9]+),\s*([-+]?[0-9]*\.?[0-9]+)$/;
+
+      const match = query.match(coordRegex) || query.match(dCoordRegex) || query.match(cleanCoordRegex);
+
+      if (match) {
+        const lat = parseFloat(match[1]);
+        const lng = parseFloat(match[2]);
+        if (!isNaN(lat) && !isNaN(lng)) {
+          return { lat, lng, name: `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})` };
+        }
       }
 
-      // Fallback to Geocoding API if no direct coords found
+      // Fallback: If it's a shortened link or general query, try resolving via Nominatim
+      // For shortened links, we might need a redirect resolver, but passing the URL to the geocoder might work for some valid URLs
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${encodeURIComponent(query)}`);
         const data = await res.json();
-        if (data && data.length > 0) return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), name: data[0].display_name };
-      } catch (e) { console.error(e); }
+        if (data && data.length > 0) {
+          return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), name: data[0].display_name };
+        }
+      } catch (e) {
+        console.error("Geocoding error:", e);
+      }
       return null;
     }
 
     async function setStartLocation() {
-      const val = document.getElementById('startInput').value.trim();
-      if (!val) return;
+      const val = document.getElementById('startInput').value;
       const loc = await resolveLocation(val);
-      if (loc) { startPoint = loc; updateMap(); } else { alert('Start location could not be set.'); }
+      if (loc) {
+        startPoint = loc;
+        updateMap();
+      } else {
+        alert('Could not determine start location from input.');
+      }
     }
 
     async function addStop() {
-      if (stops.length >= 20) { alert('Maximum 20 stops allowed.'); return; }
+      if (stops.length >= 20) {
+        alert('Maximum 20 stops allowed.');
+        return;
+      }
       const company = document.getElementById('companyInput').value.trim();
       const customer = document.getElementById('customerInput').value.trim();
-      const link = document.getElementById('linkInput').value.trim();
-      
-      if (!link) { alert('Please enter an address or link.'); return; }
+      const link = document.getElementById('linkInput').value;
+
+      if (!link.trim()) {
+        alert('Please enter a location link or address.');
+        return;
+      }
 
       const loc = await resolveLocation(link);
       if (loc) {
@@ -126,16 +140,38 @@
         document.getElementById('linkInput').value = '';
         updateMap();
       } else {
-        alert('Location not found directly from link. Please try pasting the full URL or address.');
+        alert('Could not find location from the provided link or address. Please ensure it is a valid Google Maps link or address.');
       }
     }
 
     function updateMap() {
       markersLayer.clearLayers();
       document.getElementById('counter').innerText = `${stops.length}/20 Stops`;
-      L.marker([startPoint.lat, startPoint.lng]).addTo(markersLayer).bindPopup('Start: ' + startPoint.name);
+      
+      // Add start marker
+      L.marker([startPoint.lat, startPoint.lng], {
+        icon: L.icon({
+          iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-blue.png',
+          shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+          iconSize: [25, 41],
+          iconAnchor: [12, 41],
+          popupAnchor: [1, -34],
+          shadowSize: [41, 41]
+        })
+      }).addTo(markersLayer).bindPopup('<b>Start:</b> ' + startPoint.name);
+
+      // Add stop markers
       stops.forEach((s, idx) => {
-        L.marker([s.lat, s.lng]).addTo(markersLayer).bindPopup(`<b>${s.company}</b><br>${s.customer}<br>${s.address}`);
+        L.marker([s.lat, s.lng], {
+          icon: L.icon({
+            iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-green.png',
+            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+            iconSize: [25, 41],
+            iconAnchor: [12, 41],
+            popupAnchor: [1, -34],
+            shadowSize: [41, 41]
+          })
+        }).addTo(markersLayer).bindPopup(`<b>Stop ${idx + 1}: ${s.company}</b><br>${s.customer}<br>${s.address}`);
       });
       renderList();
     }
