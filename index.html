@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fast Track Delivery</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 pb-24">
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div>
+        <h1 class="text-lg font-bold">Fast Track Delivery</h1>
+        <p class="text-xs text-slate-400">Smart Route Management</p>
+      </div>
+      <span id="counter" class="bg-emerald-500 text-slate-950 text-xs font-bold px-2.5 py-1 rounded-full">0/20 Stops</span>
+    </div>
+  </header>
+  <main class="max-w-3xl mx-auto px-3 pt-3 space-y-4">
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div id="map" class="h-64 w-full"></div>
+    </section>
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+      <h2 class="font-bold text-sm">1. Start Location</h2>
+      <div class="flex gap-2">
+        <input id="startInput" type="text" placeholder="Enter starting address or coordinates" class="flex-1 text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <button onclick="setStartLocation()" class="bg-slate-800 text-white text-sm font-semibold px-4 py-2.5 rounded-xl">Set</button>
+      </div>
+    </section>
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+      <h2 class="font-bold text-sm">2. Add Delivery Locations</h2>
+      <textarea id="bulkTextarea" rows="4" placeholder="Paste addresses or Google Maps links here (one per line)" class="w-full text-sm border border-slate-300 rounded-xl p-3"></textarea>
+      <button onclick="processLocations()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl transition">Add Locations</button>
+    </section>
+    <section class="flex gap-2">
+      <button onclick="clearAll()" class="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold py-3 rounded-xl transition">Clear All</button>
+      <button onclick="optimizeRoute()" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl transition">Optimize Route</button>
+    </section>
+    <section class="space-y-2.5">
+      <h2 class="font-bold text-sm px-1">Delivery Sequence</h2>
+      <div id="stopsList" class="space-y-2.5"></div>
+    </section>
+  </main>
+  <script>
+    let map, markersLayer;
+    let startPoint = { lat: 25.2048, lng: 55.2708, name: 'Dubai Center' };
+    let stops = [];
+
+    function initMap() {
+      map = L.map('map').setView([startPoint.lat, startPoint.lng], 12);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
+      markersLayer = L.layerGroup().addTo(map);
+      updateMap();
+    }
+
+    async function resolveCoords(query) {
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+        const data = await res.json();
+        if (data && data.length > 0) return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), name: data[0].display_name };
+      } catch (e) { console.error(e); }
+      return null;
+    }
+
+    async function setStartLocation() {
+      const val = document.getElementById('startInput').value.trim();
+      if (!val) return;
+      const loc = await resolveCoords(val);
+      if (loc) { startPoint = loc; updateMap(); } else { alert('Location not found.'); }
+    }
+
+    async function processLocations() {
+      const raw = document.getElementById('bulkTextarea').value.trim();
+      if (!raw) return;
+      const lines = raw.split('\n').filter(Boolean);
+      for (const line of lines) {
+        if (stops.length >= 20) break;
+        const loc = await resolveCoords(line);
+        if (loc) {
+          stops.push({ id: Date.now() + Math.random(), ...loc, done: false });
+        }
+        await new Promise(r => setTimeout(r, 500));
+      }
+      document.getElementById('bulkTextarea').value = '';
+      updateMap();
+    }
+
+    function updateMap() {
+      markersLayer.clearLayers();
+      document.getElementById('counter').innerText = `${stops.length}/20 Stops`;
+      L.marker([startPoint.lat, startPoint.lng]).addTo(markersLayer).bindPopup('Start: ' + startPoint.name);
+      stops.forEach((s, idx) => {
+        L.marker([s.lat, s.lng]).addTo(markersLayer).bindPopup(`Stop ${idx+1}: ${s.name}`);
+      });
+      renderList();
+    }
+
+    function renderList() {
+      const container = document.getElementById('stopsList');
+      if (stops.length === 0) {
+        container.innerHTML = '<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-slate-400">No stops added yet.</div>';
+        return;
+      }
+      container.innerHTML = stops.map((s, idx) => `
+        <div class="bg-white p-4 rounded-xl border border-slate-200 flex items-center justify-between">
+          <div>
+            <h3 class="font-bold text-sm">${idx + 1}. ${s.name.split(',')[0]}</h3>
+            <p class="text-xs text-slate-500">${s.name}</p>
+          </div>
+          <div class="flex gap-1">
+            <button onclick="openMaps(${s.lat}, ${s.lng})" class="bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">Navigate</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openMaps(lat, lng) {
+      window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`, '_blank');
+    }
+
+    function clearAll() { stops = []; updateMap(); }
+
+    function optimizeRoute() {
+      if (stops.length < 2) return;
+      let unvisited = [...stops];
+      let ordered = [];
+      let current = startPoint;
+      while (unvisited.length > 0) {
+        let nearestIdx = 0;
+        let minDist = Infinity;
+        unvisited.forEach((u, i) => {
+          const d = Math.hypot(u.lat - current.lat, u.lng - current.lng);
+          if (d < minDist) { minDist = d; nearestIdx = i; }
+        });
+        const next = unvisited.splice(nearestIdx, 1)[0];
+        ordered.push(next);
+        current = next;
+      }
+      stops = ordered;
+      updateMap();
+    }
+
+    window.addEventListener('DOMContentLoaded', initMap);
+  </script>
+</body>
+</html>
