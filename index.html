@@ -13,15 +13,17 @@
     <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
       <div>
         <h1 class="text-lg font-bold">Fast Track Delivery</h1>
-        <p class="text-xs text-slate-400">Smart Route Management</p>
+        <p class="text-xs text-slate-400">Company & Route Management</p>
       </div>
       <span id="counter" class="bg-emerald-500 text-slate-950 text-xs font-bold px-2.5 py-1 rounded-full">0/20 Stops</span>
     </div>
   </header>
+  
   <main class="max-w-3xl mx-auto px-3 pt-3 space-y-4">
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <div id="map" class="h-64 w-full"></div>
     </section>
+
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
       <h2 class="font-bold text-sm">1. Start Location</h2>
       <div class="flex gap-2">
@@ -29,20 +31,28 @@
         <button onclick="setStartLocation()" class="bg-slate-800 text-white text-sm font-semibold px-4 py-2.5 rounded-xl">Set</button>
       </div>
     </section>
+
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
-      <h2 class="font-bold text-sm">2. Add Delivery Locations</h2>
-      <textarea id="bulkTextarea" rows="4" placeholder="Paste addresses or Google Maps links here (one per line)" class="w-full text-sm border border-slate-300 rounded-xl p-3"></textarea>
-      <button onclick="processLocations()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl transition">Add Locations</button>
+      <h2 class="font-bold text-sm">2. Add Delivery Stop</h2>
+      <div class="space-y-3">
+        <input id="companyInput" type="text" placeholder="Company Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <input id="customerInput" type="text" placeholder="Customer Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <input id="linkInput" type="text" placeholder="Google Maps Link or Address" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <button onclick="addStop()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl transition">Add Stop</button>
+      </div>
     </section>
+
     <section class="flex gap-2">
       <button onclick="clearAll()" class="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold py-3 rounded-xl transition">Clear All</button>
       <button onclick="optimizeRoute()" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl transition">Optimize Route</button>
     </section>
+
     <section class="space-y-2.5">
       <h2 class="font-bold text-sm px-1">Delivery Sequence</h2>
       <div id="stopsList" class="space-y-2.5"></div>
     </section>
   </main>
+
   <script>
     let map, markersLayer;
     let startPoint = { lat: 25.2048, lng: 55.2708, name: 'Dubai Center' };
@@ -50,14 +60,16 @@
 
     function initMap() {
       map = L.map('map').setView([startPoint.lat, startPoint.lng], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { 
+        attribution: '&copy; OpenStreetMap' 
+      }).addTo(map);
       markersLayer = L.layerGroup().addTo(map);
       updateMap();
     }
 
     async function resolveCoords(query) {
       try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${encodeURIComponent(query)}`);
         const data = await res.json();
         if (data && data.length > 0) return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), name: data[0].display_name };
       } catch (e) { console.error(e); }
@@ -71,20 +83,31 @@
       if (loc) { startPoint = loc; updateMap(); } else { alert('Location not found.'); }
     }
 
-    async function processLocations() {
-      const raw = document.getElementById('bulkTextarea').value.trim();
-      if (!raw) return;
-      const lines = raw.split('\n').filter(Boolean);
-      for (const line of lines) {
-        if (stops.length >= 20) break;
-        const loc = await resolveCoords(line);
-        if (loc) {
-          stops.push({ id: Date.now() + Math.random(), ...loc, done: false });
-        }
-        await new Promise(r => setTimeout(r, 500));
+    async function addStop() {
+      if (stops.length >= 20) { alert('Maximum 20 stops allowed.'); return; }
+      const company = document.getElementById('companyInput').value.trim();
+      const customer = document.getElementById('customerInput').value.trim();
+      const link = document.getElementById('linkInput').value.trim();
+      
+      if (!link) { alert('Please enter an address or link.'); return; }
+
+      const loc = await resolveCoords(link);
+      if (loc) {
+        stops.push({
+          id: Date.now() + Math.random(),
+          company: company || 'General',
+          customer: customer || 'Valued Customer',
+          address: loc.name,
+          lat: loc.lat,
+          lng: loc.lng
+        });
+        document.getElementById('companyInput').value = '';
+        document.getElementById('customerInput').value = '';
+        document.getElementById('linkInput').value = '';
+        updateMap();
+      } else {
+        alert('Could not resolve location.');
       }
-      document.getElementById('bulkTextarea').value = '';
-      updateMap();
     }
 
     function updateMap() {
@@ -92,7 +115,7 @@
       document.getElementById('counter').innerText = `${stops.length}/20 Stops`;
       L.marker([startPoint.lat, startPoint.lng]).addTo(markersLayer).bindPopup('Start: ' + startPoint.name);
       stops.forEach((s, idx) => {
-        L.marker([s.lat, s.lng]).addTo(markersLayer).bindPopup(`Stop ${idx+1}: ${s.name}`);
+        L.marker([s.lat, s.lng]).addTo(markersLayer).bindPopup(`<b>${s.company}</b><br>${s.customer}<br>${s.address}`);
       });
       renderList();
     }
@@ -106,8 +129,12 @@
       container.innerHTML = stops.map((s, idx) => `
         <div class="bg-white p-4 rounded-xl border border-slate-200 flex items-center justify-between">
           <div>
-            <h3 class="font-bold text-sm">${idx + 1}. ${s.name.split(',')[0]}</h3>
-            <p class="text-xs text-slate-500">${s.name}</p>
+            <div class="flex items-center gap-2">
+              <span class="bg-slate-900 text-white text-xs font-bold px-2 py-0.5 rounded">${idx + 1}</span>
+              <span class="bg-emerald-100 text-emerald-800 text-xs font-semibold px-2 py-0.5 rounded">${s.company}</span>
+            </div>
+            <h3 class="font-bold text-sm mt-1">${s.customer}</h3>
+            <p class="text-xs text-slate-500 truncate max-w-xs">{s.address}</p>
           </div>
           <div class="flex gap-1">
             <button onclick="openMaps(${s.lat}, ${s.lng})" class="bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">Navigate</button>
