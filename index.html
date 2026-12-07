@@ -13,7 +13,7 @@
     <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
       <div>
         <h1 class="text-lg font-bold">Fast Track Delivery</h1>
-        <p class="text-xs text-slate-400">Company & Route Management</p>
+        <p class="text-xs text-slate-400">Smart Link & Route Management</p>
       </div>
       <span id="counter" class="bg-emerald-500 text-slate-950 text-xs font-bold px-2.5 py-1 rounded-full">0/20 Stops</span>
     </div>
@@ -37,7 +37,7 @@
       <div class="space-y-3">
         <input id="companyInput" type="text" placeholder="Company Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <input id="customerInput" type="text" placeholder="Customer Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
-        <input id="linkInput" type="text" placeholder="Google Maps Link or Address" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <input id="linkInput" type="text" placeholder="Paste Google Maps Link or Address here" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <button onclick="addStop()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl transition">Add Stop</button>
       </div>
     </section>
@@ -67,7 +67,27 @@
       updateMap();
     }
 
-    async function resolveCoords(query) {
+    // Extract coordinates from text using Regex for Google Maps formats
+    function extractCoords(text) {
+      // Format 1: @lat,lng
+      const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+      if (atMatch) return { lat: parseFloat(atMatch[1]), lng: parseFloat(atMatch[2]) };
+
+      // Format 2: !3dLat!4dLng
+      const dMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+      if (dMatch) return { lat: parseFloat(dMatch[1]), lng: parseFloat(dMatch[2]) };
+      
+      return null;
+    }
+
+    async function resolveLocation(query) {
+      // Try extracting from URL first
+      const directCoords = extractCoords(query);
+      if (directCoords) {
+        return { ...directCoords, name: `Location (${directCoords.lat.toFixed(4)}, ${directCoords.lng.toFixed(4)})` };
+      }
+
+      // Fallback to Geocoding API if no direct coords found
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${encodeURIComponent(query)}`);
         const data = await res.json();
@@ -79,8 +99,8 @@
     async function setStartLocation() {
       const val = document.getElementById('startInput').value.trim();
       if (!val) return;
-      const loc = await resolveCoords(val);
-      if (loc) { startPoint = loc; updateMap(); } else { alert('Location not found.'); }
+      const loc = await resolveLocation(val);
+      if (loc) { startPoint = loc; updateMap(); } else { alert('Start location could not be set.'); }
     }
 
     async function addStop() {
@@ -91,7 +111,7 @@
       
       if (!link) { alert('Please enter an address or link.'); return; }
 
-      const loc = await resolveCoords(link);
+      const loc = await resolveLocation(link);
       if (loc) {
         stops.push({
           id: Date.now() + Math.random(),
@@ -106,7 +126,7 @@
         document.getElementById('linkInput').value = '';
         updateMap();
       } else {
-        alert('Could not resolve location.');
+        alert('Location not found directly from link. Please try pasting the full URL or address.');
       }
     }
 
@@ -127,17 +147,17 @@
         return;
       }
       container.innerHTML = stops.map((s, idx) => `
-        <div class="bg-white p-4 rounded-xl border border-slate-200 flex items-center justify-between">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 flex items-center justify-between shadow-sm">
           <div>
             <div class="flex items-center gap-2">
               <span class="bg-slate-900 text-white text-xs font-bold px-2 py-0.5 rounded">${idx + 1}</span>
               <span class="bg-emerald-100 text-emerald-800 text-xs font-semibold px-2 py-0.5 rounded">${s.company}</span>
             </div>
             <h3 class="font-bold text-sm mt-1">${s.customer}</h3>
-            <p class="text-xs text-slate-500 truncate max-w-xs">{s.address}</p>
+            <p class="text-xs text-slate-500 truncate max-w-xs">${s.address}</p>
           </div>
           <div class="flex gap-1">
-            <button onclick="openMaps(${s.lat}, ${s.lng})" class="bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">Navigate</button>
+            <button onclick="openMaps(${s.lat}, ${s.lng})" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">Navigate</button>
           </div>
         </div>
       `).join('');
