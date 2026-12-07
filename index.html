@@ -13,12 +13,12 @@
     <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
       <div>
         <h1 class="text-lg font-bold">Fast Track Delivery</h1>
-        <p class="text-xs text-slate-400">Smart Pin & Route Management</p>
+        <p class="text-xs text-slate-400">Smart Link & Route Management</p>
       </div>
       <span id="counter" class="bg-emerald-500 text-slate-950 text-xs font-bold px-2.5 py-1 rounded-full">0/20 Stops</span>
     </div>
   </header>
-  
+
   <main class="max-w-3xl mx-auto px-3 pt-3 space-y-4">
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <div id="map" class="h-64 w-full"></div>
@@ -27,7 +27,7 @@
     <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
       <h2 class="font-bold text-sm">1. Start Location</h2>
       <div class="flex gap-2">
-        <input id="startInput" type="text" placeholder="Enter starting address or coordinates" class="flex-1 text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <input id="startInput" type="text" placeholder="Address, full link, or lat,lng" class="flex-1 text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <button onclick="setStartLocation()" class="bg-slate-800 text-white text-sm font-semibold px-4 py-2.5 rounded-xl">Set</button>
       </div>
     </section>
@@ -37,8 +37,24 @@
       <div class="space-y-3">
         <input id="companyInput" type="text" placeholder="Company Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <input id="customerInput" type="text" placeholder="Customer Name" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
-        <input id="linkInput" type="text" placeholder="Paste Google Maps Link (Pin or Share) here" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
+        <input id="linkInput" type="text" placeholder="Paste any Google Maps link, address, or lat,lng" class="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5" />
         <button onclick="addStop()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl transition">Add Stop</button>
+      </div>
+
+      <!-- Fallback helper when short link cannot be read automatically -->
+      <div id="shortLinkHelper" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2.5">
+        <p class="text-xs font-semibold text-amber-900">
+          Short link সরাসরি পড়া যাচ্ছে না। নিচের বাটনে চাপ দিয়ে লিংকটি খুলে Lat, Lng বসিয়ে Save করুন:
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <a id="openShortLinkBtn" href="#" target="_blank" rel="noopener" class="bg-blue-600 text-white text-xs font-bold px-3 py-2 rounded-lg">
+            Open Link in Maps
+          </a>
+        </div>
+        <div class="flex gap-2">
+          <input id="manualCoordsInput" type="text" placeholder="Paste Lat, Lng (e.g. 25.2048, 55.2708)" class="flex-1 text-sm bg-white border border-amber-300 rounded-lg px-3 py-2" />
+          <button onclick="saveManualCoords()" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-lg">Save Stop</button>
+        </div>
       </div>
     </section>
 
@@ -57,45 +73,83 @@
     let map, markersLayer;
     let startPoint = { lat: 25.2048, lng: 55.2708, name: 'Dubai Center' };
     let stops = [];
+    let pendingStopMeta = null;
 
     function initMap() {
       map = L.map('map').setView([startPoint.lat, startPoint.lng], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { 
-        attribution: '&copy; OpenStreetMap' 
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap'
       }).addTo(map);
       markersLayer = L.layerGroup().addTo(map);
       updateMap();
     }
 
-    async function resolveLocation(query) {
-      if (!query.trim()) return null;
+    function extractCoords(text) {
+      if (!text) return null;
+      const decoded = decodeURIComponent(text);
 
-      // Extract coordinates from Google Maps URLs (including shortened and pinned links)
-      // Searching for standard patterns like @lat,lng or !3d!4d or direct coordinate strings
-      const coordRegex = /@([-+]?[0-9]*\.?[0-9]+),([-+]?[0-9]*\.?[0-9]+)/;
-      const dCoordRegex = /!3d([-+]?[0-9]*\.?[0-9]+)!4d([-+]?[0-9]*\.?[0-9]+)/;
-      const cleanCoordRegex = /^([-+]?[0-9]*\.?[0-9]+),\s*([-+]?[0-9]*\.?[0-9]+)$/;
+      const patterns = [
+        /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
+        /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+        /[?&](?:q|ll|destination|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
+        /(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/
+      ];
 
-      const match = query.match(coordRegex) || query.match(dCoordRegex) || query.match(cleanCoordRegex);
-
-      if (match) {
-        const lat = parseFloat(match[1]);
-        const lng = parseFloat(match[2]);
-        if (!isNaN(lat) && !isNaN(lng)) {
-          return { lat, lng, name: `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})` };
+      for (const re of patterns) {
+        const m = decoded.match(re);
+        if (m) {
+          const lat = parseFloat(m[1]);
+          const lng = parseFloat(m[2]);
+          if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+            return { lat, lng };
+          }
         }
       }
+      return null;
+    }
 
-      // Fallback: If it's a shortened link or general query, try resolving via Nominatim
-      // For shortened links, we might need a redirect resolver, but passing the URL to the geocoder might work for some valid URLs
+    function extractSearchQueryFromUrl(text) {
       try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${encodeURIComponent(query)}`);
+        const urlMatch = text.match(/https?:\/\/[^\s]+/);
+        if (!urlMatch) return text.trim();
+        const u = new URL(urlMatch[0]);
+        const q = u.searchParams.get('q') || u.searchParams.get('query') || u.searchParams.get('destination');
+        if (q && !extractCoords(q)) return q;
+
+        const placeMatch = u.pathname.match(/\/maps\/place\/([^/]+)/);
+        if (placeMatch) return decodeURIComponent(placeMatch[1].replace(/\+/g, ' '));
+      } catch (e) {}
+      return null;
+    }
+
+    async function resolveLocation(query) {
+      const trimmed = (query || '').trim();
+      if (!trimmed) return null;
+
+      const direct = extractCoords(trimmed);
+      if (direct) {
+        return {
+          lat: direct.lat,
+          lng: direct.lng,
+          name: `Pinned (${direct.lat.toFixed(4)}, ${direct.lng.toFixed(4)})`
+        };
+      }
+
+      const searchText = extractSearchQueryFromUrl(trimmed);
+      if (!searchText) return null;
+
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${encodeURIComponent(searchText)}`);
         const data = await res.json();
         if (data && data.length > 0) {
-          return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), name: data[0].display_name };
+          return {
+            lat: parseFloat(data[0].lat),
+            lng: parseFloat(data[0].lon),
+            name: data[0].display_name
+          };
         }
       } catch (e) {
-        console.error("Geocoding error:", e);
+        console.error(e);
       }
       return null;
     }
@@ -105,10 +159,30 @@
       const loc = await resolveLocation(val);
       if (loc) {
         startPoint = loc;
+        map.setView([loc.lat, loc.lng], 13);
         updateMap();
       } else {
-        alert('Could not determine start location from input.');
+        alert('Start location পাওয়া যায়নি। পূর্ণ লিংক, ঠিকানা বা lat,lng দিন।');
       }
+    }
+
+    function pushStop(company, customer, loc) {
+      stops.push({
+        id: Date.now() + Math.random(),
+        company: company || 'General',
+        customer: customer || 'Valued Customer',
+        address: loc.name,
+        lat: loc.lat,
+        lng: loc.lng
+      });
+      document.getElementById('companyInput').value = '';
+      document.getElementById('customerInput').value = '';
+      document.getElementById('linkInput').value = '';
+      document.getElementById('manualCoordsInput').value = '';
+      document.getElementById('shortLinkHelper').classList.add('hidden');
+      pendingStopMeta = null;
+      map.setView([loc.lat, loc.lng], 14);
+      updateMap();
     }
 
     async function addStop() {
@@ -118,60 +192,52 @@
       }
       const company = document.getElementById('companyInput').value.trim();
       const customer = document.getElementById('customerInput').value.trim();
-      const link = document.getElementById('linkInput').value;
+      const link = document.getElementById('linkInput').value.trim();
 
-      if (!link.trim()) {
-        alert('Please enter a location link or address.');
+      if (!link) {
+        alert('Please enter a Google Maps link or address.');
         return;
       }
 
       const loc = await resolveLocation(link);
       if (loc) {
-        stops.push({
-          id: Date.now() + Math.random(),
-          company: company || 'General',
-          customer: customer || 'Valued Customer',
-          address: loc.name,
-          lat: loc.lat,
-          lng: loc.lng
-        });
-        document.getElementById('companyInput').value = '';
-        document.getElementById('customerInput').value = '';
-        document.getElementById('linkInput').value = '';
-        updateMap();
-      } else {
-        alert('Could not find location from the provided link or address. Please ensure it is a valid Google Maps link or address.');
+        pushStop(company, customer, loc);
+        return;
       }
+
+      const urlMatch = link.match(/https?:\/\/[^\s]+/);
+      if (urlMatch) {
+        pendingStopMeta = { company, customer, rawLink: urlMatch[0] };
+        const btn = document.getElementById('openShortLinkBtn');
+        btn.href = urlMatch[0];
+        document.getElementById('shortLinkHelper').classList.remove('hidden');
+      } else {
+        alert('Location পাওয়া যায়নি। সঠিক ঠিকানা বা Google Maps লিংক দিন।');
+      }
+    }
+
+    function saveManualCoords() {
+      if (!pendingStopMeta) return;
+      const rawCoords = document.getElementById('manualCoordsInput').value.trim();
+      const coords = extractCoords(rawCoords);
+      if (!coords) {
+        alert('সঠিক Lat, Lng দিন (যেমন: 25.2048, 55.2708)।');
+        return;
+      }
+      pushStop(pendingStopMeta.company, pendingStopMeta.customer, {
+        lat: coords.lat,
+        lng: coords.lng,
+        name: `Pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`
+      });
     }
 
     function updateMap() {
       markersLayer.clearLayers();
       document.getElementById('counter').innerText = `${stops.length}/20 Stops`;
-      
-      // Add start marker
-      L.marker([startPoint.lat, startPoint.lng], {
-        icon: L.icon({
-          iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-blue.png',
-          shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-          iconSize: [25, 41],
-          iconAnchor: [12, 41],
-          popupAnchor: [1, -34],
-          shadowSize: [41, 41]
-        })
-      }).addTo(markersLayer).bindPopup('<b>Start:</b> ' + startPoint.name);
 
-      // Add stop markers
+      L.marker([startPoint.lat, startPoint.lng]).addTo(markersLayer).bindPopup('<b>Start:</b> ' + startPoint.name);
       stops.forEach((s, idx) => {
-        L.marker([s.lat, s.lng], {
-          icon: L.icon({
-            iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-green.png',
-            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-            iconSize: [25, 41],
-            iconAnchor: [12, 41],
-            popupAnchor: [1, -34],
-            shadowSize: [41, 41]
-          })
-        }).addTo(markersLayer).bindPopup(`<b>Stop ${idx + 1}: ${s.company}</b><br>${s.customer}<br>${s.address}`);
+        L.marker([s.lat, s.lng]).addTo(markersLayer).bindPopup(`<b>${idx + 1}. ${s.company}</b><br>${s.customer}<br>${s.address}`);
       });
       renderList();
     }
@@ -192,9 +258,7 @@
             <h3 class="font-bold text-sm mt-1">${s.customer}</h3>
             <p class="text-xs text-slate-500 truncate max-w-xs">${s.address}</p>
           </div>
-          <div class="flex gap-1">
-            <button onclick="openMaps(${s.lat}, ${s.lng})" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">Navigate</button>
-          </div>
+          <button onclick="openMaps(${s.lat}, ${s.lng})" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm">Navigate</button>
         </div>
       `).join('');
     }
@@ -203,7 +267,10 @@
       window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`, '_blank');
     }
 
-    function clearAll() { stops = []; updateMap(); }
+    function clearAll() {
+      stops = [];
+      updateMap();
+    }
 
     function optimizeRoute() {
       if (stops.length < 2) return;
